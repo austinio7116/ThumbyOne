@@ -854,7 +854,7 @@ style. MENU-hold returns to the lobby. Full manual: the
 * **How ThumbyOne tells them apart.** When the lobby or any system starts, it asks the screen chip for its ID and picks the matching set-up. This is the same check TinyCircuits added to their own firmware, and the new screen gets the same settings they use. Older units get exactly the start-up commands they always had.
 * **Every system knows about both screens.** Each system in ThumbyOne carries its own copy of the screen driver, so all of them were updated: the lobby, NES (with Mega Drive and PC Engine), PICO-8, DOOM, MicroPython, SCUMM, ThumbyCraft and Mote. The check adds about a twentieth of a second when each one starts.
 * **`firmware_thumbyone_nes_p8_mpy_mote_md.uf2` is updated too** and now listed in this README. It has NES (with Mega Drive and PC Engine), PICO-8, MicroPython and Mote only, without DOOM, SCUMM or ThumbyCraft, for a bigger **11.56 MB** shared drive. Its storage layout differs from the default firmware, so switching between the two asks to reformat the drive. Back up first.
-* **Going back to stock on a newer unit:** the bundled `firmware_thumbyone_revert.uf2` is an older TinyCircuits build that can't drive the new screen. The revert still works, but the screen stays dark until you drag on TinyCircuits' latest firmware. See [Returning to stock](#returning-to-stock).
+* **Going back to stock works on newer units too.** The bundled `firmware_thumbyone_revert.uf2` is now TinyCircuits' October 2026 firmware (build `64b5f0d`), the first stock release that supports the new screen, prepared the same way as before. See [Returning to stock](#returning-to-stock).
 * Shows **ONE 1.37.0** in the lobby / **MPY 1.37.0** in the MicroPython picker.
 
 ### 1.36.1
@@ -2073,15 +2073,13 @@ Mote runs and reads `.mote` files **in place from flash**, which means each file
 
 #### Option A — drag-and-drop the recovery UF2 (recommended)
 
-The repo ships a prebuilt `firmware_thumbyone_revert.uf2` — exactly the stock TinyCircuits MicroPython firmware (build `b8a2e6a`), with every UF2 block re-flagged as family `absolute` so the bootrom writes it at its declared addresses (0x10000000+) and overwrites the lobby region.
+The repo ships a prebuilt `firmware_thumbyone_revert.uf2` — exactly the stock TinyCircuits MicroPython firmware (build `64b5f0d`, October 2026 — works on both the original and the newer Thumby Color screens), with every UF2 block re-flagged as family `absolute` so the bootrom writes it at its declared addresses (0x10000000+) and overwrites the lobby region.
 
 1. Power off the Thumby Color.
 2. Hold **DOWN** on the d-pad and plug in USB.
 3. The device appears as `RPI-RP2350` on your computer.
 4. Drag `firmware_thumbyone_revert.uf2` onto it.
 5. The device reboots into stock firmware. Your ThumbyOne data is gone; the device is back to factory state with a fresh empty FAT.
-
-> **Newer Thumby Color units (the ST7735 screen):** the bundled stock build `b8a2e6a` predates TinyCircuits' support for that screen, so after the revert the screen stays dark. The device has still been reverted, and it is now plain stock: drag TinyCircuits' latest firmware on in the normal way (see their [firmware update page](https://color.thumby.us/pages/firmware-and-updating/firmware-and-updating/)) and the screen comes back.
 
 **After the revert, the device is fully stock — no partition table left in flash, no ThumbyOne traces.** Future stock firmware updates from TinyCircuits drag-and-drop normally (the standard update path on a stock Thumby Color). The recovery UF2 is only needed for the one-shot ThumbyOne → stock transition; from then on the device behaves exactly like a unit that's never had ThumbyOne installed.
 
