@@ -20,10 +20,15 @@
  * than full-on + corrected later. */
 #include "thumbyone_backlight.h"
 #include "thumbyone_settings.h"
+#include "thumbyone_panel.h"
 
 #define LCD_SPI            spi0
+#if THUMBYONE_PANEL_ST7735S
+#define LCD_SPI_HZ         THUMBYONE_PANEL_SPI_HZ
+#else
 #define LCD_SPI_HZ         (80 * 1000 * 1000)
 
+#endif
 #define PIN_SCK   18
 #define PIN_TX    19
 #define PIN_CS    17
@@ -56,11 +61,23 @@ static void lcd_cmd(uint8_t cmd, const uint8_t *data, size_t len) {
 
 static void lcd_set_window_full(void) {
     /* MADCTL: 0x00 = default orientation */
-    lcd_cmd(0x36, (uint8_t[]){0x00}, 1);
-    /* CASET 0..127 */
-    lcd_cmd(0x2a, (uint8_t[]){0x00, 0x00, 0x00, 0x7f}, 4);
-    /* RASET 0..127 */
-    lcd_cmd(0x2b, (uint8_t[]){0x00, 0x00, 0x00, 0x7f}, 4);
+#if THUMBYONE_PANEL_ST7735S
+    lcd_cmd(0x36, (uint8_t[]){THUMBYONE_PANEL_MADCTL}, 1);
+    lcd_cmd(0x2a, (uint8_t[]){0x00, THUMBYONE_PANEL_X0,
+                            0x00, THUMBYONE_PANEL_X1}, 4);
+    lcd_cmd(0x2b, (uint8_t[]){0x00, THUMBYONE_PANEL_Y0,
+                            0x00, THUMBYONE_PANEL_Y1}, 4);
+#else
+    if (thumbyone_panel_is_st7735()) {
+        thumbyone_panel_st7735_window(lcd_cmd);
+    } else {
+        lcd_cmd(0x36, (uint8_t[]){0x00}, 1);
+        /* CASET 0..127 */
+        lcd_cmd(0x2a, (uint8_t[]){0x00, 0x00, 0x00, 0x7f}, 4);
+        /* RASET 0..127 */
+        lcd_cmd(0x2b, (uint8_t[]){0x00, 0x00, 0x00, 0x7f}, 4);
+    }
+#endif
     /* RAMWR — caller starts streaming pixels */
     lcd_cmd(0x2c, NULL, 0);
 }
@@ -98,54 +115,67 @@ void nes_lcd_init(void) {
     lcd_cmd(0x01, NULL, 0);
     busy_wait_ms(120);
 
-    /* Inter-register enable */
-    lcd_cmd(0xFE, NULL, 0);
-    lcd_cmd(0xEF, NULL, 0);
+#if THUMBYONE_PANEL_ST7735S
+    /* Non-stock panel: the controller-specific block below is
+     * replaced wholesale. See ThumbyOne/common/lib/thumbyone_panel.h. */
+    thumbyone_panel_init_seq(lcd_cmd);
+#else
+    /* Stock GC9107 or the newer ST7735 — read the panel ID and
+     * pick the matching init. See thumbyone_panel.h. */
+    if (thumbyone_panel_detect(PIN_SCK, PIN_TX, PIN_CS, PIN_DC)
+            == THUMBYONE_PANEL_KIND_ST7735) {
+        thumbyone_panel_st7735_init(lcd_cmd);
+    } else {
+        /* Inter-register enable */
+        lcd_cmd(0xFE, NULL, 0);
+        lcd_cmd(0xEF, NULL, 0);
 
-    /* Panel-mandated init values */
-    lcd_cmd(0xB0, (uint8_t[]){0xC0}, 1);
-    lcd_cmd(0xB1, (uint8_t[]){0x80}, 1);
-    lcd_cmd(0xB2, (uint8_t[]){0x2F}, 1);
-    lcd_cmd(0xB3, (uint8_t[]){0x03}, 1);
-    lcd_cmd(0xB7, (uint8_t[]){0x01}, 1);
-    lcd_cmd(0xB6, (uint8_t[]){0x19}, 1);
+        /* Panel-mandated init values */
+        lcd_cmd(0xB0, (uint8_t[]){0xC0}, 1);
+        lcd_cmd(0xB1, (uint8_t[]){0x80}, 1);
+        lcd_cmd(0xB2, (uint8_t[]){0x2F}, 1);
+        lcd_cmd(0xB3, (uint8_t[]){0x03}, 1);
+        lcd_cmd(0xB7, (uint8_t[]){0x01}, 1);
+        lcd_cmd(0xB6, (uint8_t[]){0x19}, 1);
 
-    lcd_cmd(0xAC, (uint8_t[]){0xC8}, 1);   /* RGB 5-6-5 */
-    lcd_cmd(0xAB, (uint8_t[]){0x0F}, 1);
+        lcd_cmd(0xAC, (uint8_t[]){0xC8}, 1);   /* RGB 5-6-5 */
+        lcd_cmd(0xAB, (uint8_t[]){0x0F}, 1);
 
-    lcd_cmd(0x3A, (uint8_t[]){0x05}, 1);   /* COLMOD = 16bpp */
+        lcd_cmd(0x3A, (uint8_t[]){0x05}, 1);   /* COLMOD = 16bpp */
 
-    lcd_cmd(0xB4, (uint8_t[]){0x04}, 1);
-    lcd_cmd(0xA8, (uint8_t[]){0x07}, 1);
-    lcd_cmd(0xB8, (uint8_t[]){0x08}, 1);
+        lcd_cmd(0xB4, (uint8_t[]){0x04}, 1);
+        lcd_cmd(0xA8, (uint8_t[]){0x07}, 1);
+        lcd_cmd(0xB8, (uint8_t[]){0x08}, 1);
 
-    lcd_cmd(0xE7, (uint8_t[]){0x5A}, 1);   /* VREG_CTL */
-    lcd_cmd(0xE8, (uint8_t[]){0x23}, 1);   /* VGH_SET */
-    lcd_cmd(0xE9, (uint8_t[]){0x47}, 1);   /* VGL_SET */
-    lcd_cmd(0xEA, (uint8_t[]){0x99}, 1);   /* VGH_VGL_CLK */
+        lcd_cmd(0xE7, (uint8_t[]){0x5A}, 1);   /* VREG_CTL */
+        lcd_cmd(0xE8, (uint8_t[]){0x23}, 1);   /* VGH_SET */
+        lcd_cmd(0xE9, (uint8_t[]){0x47}, 1);   /* VGL_SET */
+        lcd_cmd(0xEA, (uint8_t[]){0x99}, 1);   /* VGH_VGL_CLK */
 
-    lcd_cmd(0xC6, (uint8_t[]){0x30}, 1);
-    lcd_cmd(0xC7, (uint8_t[]){0x1F}, 1);
+        lcd_cmd(0xC6, (uint8_t[]){0x30}, 1);
+        lcd_cmd(0xC7, (uint8_t[]){0x1F}, 1);
 
-    /* Gamma curves */
-    lcd_cmd(0xF0, (uint8_t[]){
-        0x05, 0x1D, 0x51, 0x2F, 0x85, 0x2A, 0x11,
-        0x62, 0x00, 0x07, 0x07, 0x0F, 0x08, 0x1F
-    }, 14);
-    lcd_cmd(0xF1, (uint8_t[]){
-        0x2E, 0x41, 0x62, 0x56, 0xA5, 0x3A, 0x3F,
-        0x60, 0x0F, 0x07, 0x0A, 0x18, 0x18, 0x1D
-    }, 14);
+        /* Gamma curves */
+        lcd_cmd(0xF0, (uint8_t[]){
+            0x05, 0x1D, 0x51, 0x2F, 0x85, 0x2A, 0x11,
+            0x62, 0x00, 0x07, 0x07, 0x0F, 0x08, 0x1F
+        }, 14);
+        lcd_cmd(0xF1, (uint8_t[]){
+            0x2E, 0x41, 0x62, 0x56, 0xA5, 0x3A, 0x3F,
+            0x60, 0x0F, 0x07, 0x0A, 0x18, 0x18, 0x1D
+        }, 14);
 
-    /* INVOFF — explicit "no colour inversion" so a partial-reset chip
-     * with INVON stale from a previous boot doesn't display inverted.
-     * No parameters; the GC9107 toggles inversion off on receipt. */
-    lcd_cmd(0x20, NULL, 0);
+        /* INVOFF — explicit "no colour inversion" so a partial-reset chip
+         * with INVON stale from a previous boot doesn't display inverted.
+         * No parameters; the GC9107 toggles inversion off on receipt. */
+        lcd_cmd(0x20, NULL, 0);
 
-    lcd_cmd(0x11, NULL, 0);   /* SLPOUT */
-    busy_wait_ms(120);
-    lcd_cmd(0x29, NULL, 0);   /* DISPON */
-    busy_wait_ms(10);
+        lcd_cmd(0x11, NULL, 0);   /* SLPOUT */
+        busy_wait_ms(120);
+        lcd_cmd(0x29, NULL, 0);   /* DISPON */
+        busy_wait_ms(10);
+    }
+#endif  /* THUMBYONE_PANEL_ST7735S */
 
     /* DMA channel for SPI TX */
     dma_ch = dma_claim_unused_channel(true);

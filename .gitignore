@@ -15,6 +15,7 @@ build_*/
 !firmware_thumbyone_scummonly.uf2
 !firmware_thumbyone_revert.uf2
 !firmware_thumbyone_nocraft.uf2
+!firmware_thumbyone_nes_p8_mpy_mote_md.uf2
 *.elf
 *.bin
 *.map

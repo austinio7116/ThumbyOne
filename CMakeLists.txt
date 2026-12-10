@@ -54,6 +54,53 @@ set(THUMBYONE_UNIFIED_BUILD ON)
 set(THUMBYONE_FW_VERSION "1.36.1")
 add_compile_definitions(THUMBYONE_FW_VERSION="${THUMBYONE_FW_VERSION}")
 
+# ----- Display panel --------------------------------------------------
+# Which LCD the firmware drives. ThumbyOne keeps one copy of the display
+# driver per slot (each slot is its own bare-metal image), so this flag
+# exists to avoid hand-editing eight files for a hardware swap. The
+# panel-specific parts live in common/lib/thumbyone_panel.h.
+#
+#   GC9107  (default) the stock 0.85" IPS panel
+#   ST7735S           a 1.44" 128x128 IPS module (community hardware mod)
+#
+# GC9107 keeps every driver's original register block compiled verbatim,
+# so a stock build is byte-for-byte unaffected by this option existing.
+#
+# Bring-up tuning for a non-stock panel, all overridable here without
+# touching source (see thumbyone_panel.h for what each one fixes):
+#   -DTHUMBYONE_PANEL_COL_OFFSET=2  -DTHUMBYONE_PANEL_ROW_OFFSET=3
+#   -DTHUMBYONE_PANEL_MADCTL=0x08   -DTHUMBYONE_PANEL_INVERT=0
+#   -DTHUMBYONE_PANEL_SPI_HZ=32000000
+set(THUMBYONE_PANEL "GC9107" CACHE STRING "Display panel: GC9107 or ST7735S")
+set_property(CACHE THUMBYONE_PANEL PROPERTY STRINGS GC9107 ST7735S)
+
+# Collected here and applied to every slot below (and forwarded into the
+# MPY ExternalProject, which does not inherit add_compile_definitions).
+set(THUMBYONE_PANEL_DEFS "")
+if (THUMBYONE_PANEL STREQUAL "ST7735S")
+    list(APPEND THUMBYONE_PANEL_DEFS THUMBYONE_PANEL_ST7735S=1)
+    message(STATUS "Display panel: ST7735S (1.44\" module) — non-stock hardware")
+elseif (THUMBYONE_PANEL STREQUAL "GC9107")
+    message(STATUS "Display panel: GC9107 (stock)")
+else()
+    message(FATAL_ERROR
+        "THUMBYONE_PANEL must be GC9107 or ST7735S, got '${THUMBYONE_PANEL}'")
+endif()
+# Optional per-panel tuning overrides — only forwarded when the user set them.
+foreach(_pv COL_OFFSET ROW_OFFSET MADCTL INVERT SPI_HZ)
+    if (DEFINED THUMBYONE_PANEL_${_pv})
+        list(APPEND THUMBYONE_PANEL_DEFS
+             THUMBYONE_PANEL_${_pv}=${THUMBYONE_PANEL_${_pv}})
+    endif()
+endforeach()
+if (THUMBYONE_PANEL_DEFS)
+    add_compile_definitions(${THUMBYONE_PANEL_DEFS})
+endif()
+
+# The panel header lives in common/lib; every slot's driver includes it by
+# bare name, so put that directory on the global include path.
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/common/lib)
+
 # ----- Slot selection --------------------------------------------------
 # (Only NES is wired in step C1. P8 / DOOM / MPY follow once their
 # subproject CMake hooks are in place.)
@@ -377,6 +424,16 @@ if (THUMBYONE_WITH_MPY)
             list(APPEND MPY_LAYOUT_FLAGS -DTHUMBYONE_WITH_${_mf}=0)
         endif()
     endforeach()
+    # Panel choice must be forwarded explicitly too — same reason as the
+    # layout flags above: the ExternalProject does not inherit our
+    # add_compile_definitions, and a slot driving the panel with a
+    # different init sequence than the lobby would show a broken screen
+    # only after launching a game.
+    set(MPY_PANEL_FLAGS "")
+    foreach(_pd ${THUMBYONE_PANEL_DEFS})
+        list(APPEND MPY_PANEL_FLAGS -D${_pd})
+    endforeach()
+
     ExternalProject_Add(mpy_slot
         SOURCE_DIR     ${MPY_SRC_DIR}
         BINARY_DIR     ${MPY_BUILD_DIR}
@@ -389,6 +446,7 @@ if (THUMBYONE_WITH_MPY)
             -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
             -DTHUMBYONE_FW_VERSION=${THUMBYONE_FW_VERSION}
             ${MPY_LAYOUT_FLAGS}
+            ${MPY_PANEL_FLAGS}
         BUILD_BYPRODUCTS ${MPY_UF2}
         INSTALL_COMMAND ""
         BUILD_ALWAYS 1
@@ -433,11 +491,14 @@ endif()
 # games from /.mote/ on the shared FAT and chains the picked game's flash offset
 # to the RUNNER, which is the engine with NO USB so the game gets maximum SRAM.
 # Both are standalone-shaped images the combiner rebases to their offsets.
+# Mote checkout to build the slot from. Defaults to the sibling repo; point it
+# at a worktree to build ThumbyOne against a pinned Mote release.
+set(THUMBYONE_MOTE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../mote CACHE PATH "Mote source tree for the Mote slot")
 if (THUMBYONE_WITH_MOTE)
     # RUNNER — the engine, no USB.
     set(THUMBYONE_SLOT_MODE "mote")
     set(MOTE_SLOT_ROLE "runner")
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../mote/os/device
+    add_subdirectory(${THUMBYONE_MOTE_DIR}/os/device
                      ${CMAKE_BINARY_DIR}/mote_runner_slot EXCLUDE_FROM_ALL)
     unset(MOTE_SLOT_ROLE)
     list(APPEND THUMBYONE_SLOT_UF2_INPUTS
@@ -449,7 +510,7 @@ if (THUMBYONE_WITH_MOTE)
 
     # LOBBY — small launcher + FatFs (USB is Phase 2).
     set(MOTE_SLOT_ROLE "lobby")
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../mote/os/device
+    add_subdirectory(${THUMBYONE_MOTE_DIR}/os/device
                      ${CMAKE_BINARY_DIR}/mote_lobby_slot EXCLUDE_FROM_ALL)
     unset(MOTE_SLOT_ROLE)
     unset(THUMBYONE_SLOT_MODE)
