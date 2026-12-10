@@ -5,7 +5,7 @@
 > *One firmware to rule them all, one lobby to find them.*
 > *One file to bring them all, and in the Thumby bind them.*
 
-ThumbyOne is a unified multi-boot firmware for the [TinyCircuits Thumby Color](https://thumby.us/) — the tiny colour handheld with a 128×128 screen, dual-core Arm Cortex-M33, 520 KB SRAM, and 16 MB of on-board flash. One flash gives you **NES**, **Master System**, **Game Gear**, **Game Boy**, **Mega Drive (Genesis)**, **PC Engine / TurboGrafx-16**, **PICO-8**, **DOOM**, **Monkey Island / Indiana Jones (SCUMM)**, the full **MicroPython + Tiny Game Engine**, and **Mote** — a native C game engine + platform built for the Thumby Color, with a desktop IDE to build your own games. Each is optimized to run perfectly on the device.
+ThumbyOne is a unified multi-boot firmware for the [TinyCircuits Thumby Color](https://thumby.us/) — the tiny colour handheld with a 128×128 screen, dual-core Arm Cortex-M33, 520 KB SRAM, and 16 MB of on-board flash. One flash gives you **NES**, **Master System**, **Game Gear**, **Game Boy**, **Mega Drive (Genesis)**, **PC Engine / TurboGrafx-16**, **PICO-8**, **DOOM**, **Monkey Island / Indiana Jones (SCUMM)**, the full **MicroPython + Tiny Game Engine**, and **Mote** — a native C game engine + platform built for the Thumby Color, with a desktop IDE to build your own games. Each is optimized to run perfectly on the device. It runs on both the original and the newer Thumby Color screens (from 1.37).
 
 **ThumbyCraft** — the bare-metal Minecraft-style voxel world (biomes, cave lava, redstone) — has its own dedicated slot. **Mote** ships a whole game library on one resident engine: **ThumbyCue** (accurate 3-D snooker & pool — UK/US/Chinese 8-ball, 9-ball and 6/10/15-red snooker, with real spin/swerve physics and an eight-persona AI opponent), **Indemnity Run** (a bare-metal Elite-style space sim — an infinite procedural galaxy with real-time 3D dogfighting, trading, missions, salvage and a MechWarrior-grade outfitting game), and a growing set of arcade games (**Grand Thumb Auto**, MotoKart, Wolfmote, Nightmote, Tetris 3D, Golf, Chess and more). Browse the whole library in the [**games gallery**](https://austinio7116.github.io/mote/games.html) and **install or update games straight from it** — dock the Thumby in **Mote Studio** over USB and press **RB** in the Mote launcher (or use Studio's GALLERY tab). You can still drop `.mote` files into `/mote/` by hand, or write your own in C with Mote Studio. → [What is Mote?](#mote--a-whole-game-platform-in-one-slot) *(ThumbyRogue is also available as an optional standalone 9th-slot build — see the changelog.)*
 
@@ -74,6 +74,7 @@ All the systems share one FAT drive, visible over USB when you're in the lobby. 
 
 - **8.09 MB** in the default (MD-enabled) layout (`firmware_thumbyone.uf2`)
 - **9.09 MB** in the `THUMBYONE_WITH_MD=OFF` build (`firmware_thumbyone_nomd.uf2`) — same as the default but without the Mega Drive core, freeing space for the shared drive
+- **11.56 MB** in the NES + PICO-8 + MicroPython + Mote build (`firmware_thumbyone_nes_p8_mpy_mote_md.uf2`) — no DOOM, SCUMM or ThumbyCraft
 - Up to **15.0 MB** in the slimmer SCUMM-only / minimal presets — see [Build matrix](#build-matrix).
 
 **As of 1.29, ThumbyCraft is back as its own standalone slot** (the full-feature build — see the [1.29 changelog](#129)); **ThumbyCue and Indemnity Run remain Mote games** (the 1.28 change) — they live in `/mote/` and run on the one resident Mote engine, so the firmware still holds a whole library, not one game per slot. The default `firmware_thumbyone.uf2` (and its `_nomd`/`_nodoom` siblings) ship the **ThumbyCraft slot alongside the Mote slot** with everything included. See the [Mote section](#mote--a-whole-game-platform-in-one-slot) for what Mote is and how to add games.
@@ -106,6 +107,8 @@ All the systems share one FAT drive, visible over USB when you're in the lobby. 
 > **Upgrading from any pre-1.14 build?** You cross two slot additions at once — 1.14's ThumbyCraft (512 KB) and 1.18's ThumbyRogue (512 KB) — so the default FAT shrinks from 9.0 MB straight to **8.0 MB** (`WITH_MD=OFF`: 10.0 MB → **9.0 MB**). Same reformat prompt and back-up advice as above. *The `_nodoom` preset is current as of 1.19 and includes everything except DOOM (its own FAT offset — same reformat prompt applies when upgrading it). The `_scummonly` / `_retro` presets remain older and keep the 1.13 FAT sizes.*
 >
 > If you only want a subset of systems and don't need the migration prompt at all, flash one of the slimmer preset UF2s — see [Build matrix](#build-matrix). `firmware_thumbyone_scummonly.uf2` for example gives 15 MB FAT for SCUMM-only setups.
+>
+> **Upgrading to 1.37 (from 1.36.x)?** Same storage layout — just drag the new `firmware_thumbyone.uf2` on and **everything stays put** (no reformat). 1.37 adds support for the **newer Thumby Color screen**: the firmware checks which screen your unit has each time it starts, so the same file works on old and new units. Engine **ABI is unchanged (v47)** and Mote is unchanged — every installed game keeps working.
 >
 > **Upgrading to 1.35 (from 1.33 or 1.34)?** Same storage layout — just drag the new `firmware_thumbyone.uf2` on and **everything stays put** (no reformat). 1.35's headline is **2-player ThumbyCraft** — co-op over a USB-C cable or over the internet (bridged by Mote Studio, like the Mote multiplayer games). It also fixes **big libraries**: the Mote launcher and on-device gallery used to stop listing after a fixed number of games (the installed grid at 56, the gallery at 40), so once your collection grew past that the newest games silently vanished; every cap is now raised to **128**, so your whole collection shows again. Engine **ABI is unchanged (v47)** — every installed game keeps working untouched.
 >
@@ -842,6 +845,17 @@ style. MENU-hold returns to the lobby. Full manual: the
 [Pilot's Handbook](https://austinio7116.github.io/ThumbyElite/).
 
 ## Changelog
+
+### 1.37.0
+
+**ThumbyOne now works on the newer Thumby Color screens.** Recent Thumby Color units ship with a different screen from the originals, and 1.36 and earlier can't drive it. 1.37 is one firmware for both: every time it starts, it checks which screen is fitted and sets it up to match. A safe drop-in upgrade from 1.36; nothing on your drive is touched, no reformat, engine ABI is unchanged (v47) and Mote is unchanged (0.21.1-alpha).
+
+* **What changed in the hardware.** The original Thumby Color screen is driven by a GC9107 chip. Newer units use an ST7735 instead. The two chips need different start-up commands, and the picture sits in a slightly different place in the new chip's memory, so firmware that only knows the old chip can't show a proper picture on the new one.
+* **How ThumbyOne tells them apart.** When the lobby or any system starts, it asks the screen chip for its ID and picks the matching set-up. This is the same check TinyCircuits added to their own firmware, and the new screen gets the same settings they use. Older units get exactly the start-up commands they always had.
+* **Every system knows about both screens.** Each system in ThumbyOne carries its own copy of the screen driver, so all of them were updated: the lobby, NES (with Mega Drive and PC Engine), PICO-8, DOOM, MicroPython, SCUMM, ThumbyCraft and Mote. The check adds about a twentieth of a second when each one starts.
+* **`firmware_thumbyone_nes_p8_mpy_mote_md.uf2` is updated too** and now listed in this README. It has NES (with Mega Drive and PC Engine), PICO-8, MicroPython and Mote only, without DOOM, SCUMM or ThumbyCraft, for a bigger **11.56 MB** shared drive. Its storage layout differs from the default firmware, so switching between the two asks to reformat the drive. Back up first.
+* **Going back to stock on a newer unit:** the bundled `firmware_thumbyone_revert.uf2` is an older TinyCircuits build that can't drive the new screen. The revert still works, but the screen stays dark until you drag on TinyCircuits' latest firmware. See [Returning to stock](#returning-to-stock).
+* Shows **ONE 1.37.0** in the lobby / **MPY 1.37.0** in the MicroPython picker.
 
 ### 1.36.1
 
@@ -2067,6 +2081,8 @@ The repo ships a prebuilt `firmware_thumbyone_revert.uf2` — exactly the stock 
 4. Drag `firmware_thumbyone_revert.uf2` onto it.
 5. The device reboots into stock firmware. Your ThumbyOne data is gone; the device is back to factory state with a fresh empty FAT.
 
+> **Newer Thumby Color units (the ST7735 screen):** the bundled stock build `b8a2e6a` predates TinyCircuits' support for that screen, so after the revert the screen stays dark. The device has still been reverted, and it is now plain stock: drag TinyCircuits' latest firmware on in the normal way (see their [firmware update page](https://color.thumby.us/pages/firmware-and-updating/firmware-and-updating/)) and the screen comes back.
+
 **After the revert, the device is fully stock — no partition table left in flash, no ThumbyOne traces.** Future stock firmware updates from TinyCircuits drag-and-drop normally (the standard update path on a stock Thumby Color). The recovery UF2 is only needed for the one-shot ThumbyOne → stock transition; from then on the device behaves exactly like a unit that's never had ThumbyOne installed.
 
 If you want to revert to a *different* custom firmware build than the bundled one - either flash the revert firmware first - then flash the custom one or you can repack it as absolute family yourself with the converter script in this repo:
@@ -2775,17 +2791,18 @@ cmake --build build_device -j8
 # -> build_device/thumbyone.uf2
 ```
 
-Prebuilt presets at the repo root (release builds). The default and its `_nomd` / `_nodoom`
-siblings are the **current 1.31 builds** (the **Mote** slot — ThumbyCue, Indemnity Run +
+Prebuilt presets at the repo root (release builds). The default, its `_nomd` / `_nodoom`
+siblings and `_nes_p8_mpy_mote_md` are the **current 1.37 builds** (the **Mote** slot — ThumbyCue, Indemnity Run +
 the arcade games on one resident engine — plus the standalone ThumbyCraft slot); the rest
 are older **pre-1.28** builds (standalone Craft/Rogue/Elite, no Mote) kept for
 storage-heavy retro setups.
 
 | Preset UF2 | Systems included | UF2 size | FAT size |
 |---|---|---:|---:|
-| `firmware_thumbyone.uf2` *(1.31)*       | NES (+MD+PCE) · P8 · DOOM · MPY · SCUMM · **Mote** · Craft | 13.4 MB | **8.09 MB** |
-| `firmware_thumbyone_nomd.uf2` *(1.31)*  | NES (no MD) · P8 · DOOM · MPY · SCUMM · **Mote** · Craft   | 11.0 MB | **9.09 MB** |
-| `firmware_thumbyone_nodoom.uf2` *(1.31)*| NES (+MD+PCE) · P8 · MPY · SCUMM · **Mote** · Craft        | 8.9 MB  | **10.47 MB** |
+| `firmware_thumbyone.uf2` *(1.37)*       | NES (+MD+PCE) · P8 · DOOM · MPY · SCUMM · **Mote** · Craft | 13.4 MB | **8.09 MB** |
+| `firmware_thumbyone_nomd.uf2` *(1.37)*  | NES (no MD) · P8 · DOOM · MPY · SCUMM · **Mote** · Craft   | 11.0 MB | **9.09 MB** |
+| `firmware_thumbyone_nodoom.uf2` *(1.37)*| NES (+MD+PCE) · P8 · MPY · SCUMM · **Mote** · Craft        | 8.9 MB  | **10.47 MB** |
+| `firmware_thumbyone_nes_p8_mpy_mote_md.uf2` *(1.37)* | NES (+MD+PCE) · P8 · MPY · **Mote** | 7.0 MB | **11.56 MB** |
 | `firmware_thumbyone_rogue.uf2`          | default + standalone **ThumbyRogue** as a 9th slot (custom build) | — | — |
 | `firmware_thumbyone_revert.uf2`         | recovery — stock TinyCircuits MicroPython (see [Returning to stock](#returning-to-stock)) | — | — |
 | `firmware_thumbyone_nocraft.uf2` *(pre-1.28)*     | NES (+MD+PCE) · P8 · DOOM · MPY · SCUMM    | 13.2 MB | **8.5 MB** |
