@@ -36,6 +36,7 @@
 #include "lobby_usb.h"
 #include "lobby_icons.h"
 #include "lobby_defrag.h"
+#include "lobby_saver.h"
 #include "pico/time.h"
 #include "hardware/adc.h"
 #include "thumbyone_disk.h"
@@ -384,6 +385,19 @@ static usb_row_state_t g_usb_row_state = USB_ROW_NONE;
 #define USB_LED_S   5
 #define USB_LABEL_X 103   /* "USB" text just left of the LED */
 
+/* Mirror a USB row state onto the front RGB LED. Split out of
+ * draw_usb_row so the screensaver can keep the LED in step (and
+ * re-apply it after a backlight change, which scales LED duty)
+ * without touching the screen. */
+static void __attribute__((noinline)) usb_row_apply_led(usb_row_state_t st) {
+    /* led_set_yellow / _green / _white for transferring / mounted /
+     * idle. The LED is never "off" during normal use, just not
+     * signalling USB. */
+    if (st == USB_ROW_ACTIVE)     led_set_yellow();
+    else if (st == USB_ROW_READY) led_set_green();
+    else                          led_set_white();
+}
+
 static void draw_usb_row(usb_row_state_t st) {
     /* Repaint only the right-hand header strip. Fill with the navy
      * bar colour (COL_BAR_BG, defined later in the file — use the
@@ -401,23 +415,18 @@ static void draw_usb_row(usb_row_state_t st) {
     case USB_ROW_ACTIVE:
         led_col = COL_USB_BUSY;
         lbl_col = COL_USB_BUSY;
-        led_set_yellow();
         break;
     case USB_ROW_READY:
         led_col = COL_USB_ON;
         lbl_col = COL_USB_ON;
-        led_set_green();
         break;
     case USB_ROW_NONE:
     default:
         led_col = COL_USB_OFF;
         lbl_col = COL_USB_OFF;
-        /* White matches the rest-of-system indicator default — the
-         * LED is never "off" during normal use, just not signalling
-         * USB. */
-        led_set_white();
         break;
     }
+    usb_row_apply_led(st);
 
     nes_font_draw(g_fb, "USB", USB_LABEL_X, 2, lbl_col);
     /* LED body. */
@@ -866,6 +875,105 @@ static usb_row_state_t usb_current_row_state(void) {
 }
 
 /* =======================================================================
+ * Screensaver
+ *
+ * The home grid (and the MENU overlay) are static images, and the
+ * lobby is where a docked device sits for hours (USB MSC only runs
+ * here) — long enough to leave visible image retention on the LCD.
+ * After the MENU-selected timeout (default 2 min) with no button
+ * activity, the polled loops call saver_check(), which dims the backlight to its floor
+ * and runs lobby_saver_run() (a small drifting clock on black)
+ * until a button is pressed. USB MSC keeps running throughout.
+ * ===================================================================== */
+
+static const uint8_t g_saver_minutes[] = THUMBYONE_SCREENSAVER_MINUTES;
+static int      g_saver_idx        = THUMBYONE_SCREENSAVER_DEFAULT;
+static uint64_t g_saver_last_input = 0;   /* time_us_64 of last change */
+static uint32_t g_saver_last_mask  = 0;
+
+/* Pressed buttons as a bitmask of their GPIO numbers (active low,
+ * so invert), read from one register. */
+#define BUTTON_PINS_MASK ((1u << PIN_BTN_A)    | (1u << PIN_BTN_B)     | \
+                          (1u << PIN_BTN_MENU) | (1u << PIN_BTN_LB)    | \
+                          (1u << PIN_BTN_RB)   | (1u << PIN_BTN_UP)    | \
+                          (1u << PIN_BTN_DOWN) | (1u << PIN_BTN_LEFT)  | \
+                          (1u << PIN_BTN_RIGHT))
+static uint32_t buttons_mask(void) {
+    return ~gpio_get_all() & BUTTON_PINS_MASK;
+}
+
+/* Commit the MSC write-back cache once the host has been quiet for
+ * >300 ms. Shared by the home loop's USB_PUMP and the screensaver. */
+static void __attribute__((noinline)) usb_drain_if_quiet(void) {
+    if (lobby_usb_cache_dirty()) {
+        uint64_t last = lobby_usb_last_op_us();
+        uint64_t now_us = (uint64_t)time_us_64();
+        if (last == 0 || (now_us - last) > 300000) lobby_usb_drain();
+    }
+}
+
+/* USB upkeep without any drawing: MSC task, cache drain, and the
+ * front LED following the USB state. */
+static void saver_service(void) {
+    lobby_usb_task();
+    usb_row_state_t st = usb_current_row_state();
+    if (st != g_usb_row_state) {
+        g_usb_row_state = st;
+        usb_row_apply_led(st);
+    }
+    usb_drain_if_quiet();
+}
+
+static lobby_saver_usb_t saver_usb_state(void) {
+    switch (g_usb_row_state) {
+    case USB_ROW_ACTIVE: return LOBBY_SAVER_USB_ACTIVE;
+    case USB_ROW_READY:  return LOBBY_SAVER_USB_READY;
+    default:             return LOBBY_SAVER_USB_NONE;
+    }
+}
+
+static void saver_note_input(void) {
+    g_saver_last_mask  = buttons_mask();
+    g_saver_last_input = time_us_64();
+}
+
+/* Call once per iteration of a polled UI loop. Any change in the
+ * button state counts as activity (so a key that is stuck down, or
+ * resting on something, doesn't hold the screen on forever). Returns
+ * true if the saver ran: the screen has been overwritten, so the
+ * caller must redraw. Callers' button edge state needs no resync:
+ * the saver only starts after the buttons have been unchanged for
+ * the whole timeout, and it returns only once every button pressed
+ * to wake it is released again, so nothing reads as a new press. */
+static bool __attribute__((noinline)) saver_check(void) {
+    uint32_t mask = buttons_mask();
+    uint64_t now  = time_us_64();
+    if (mask != g_saver_last_mask) {
+        g_saver_last_mask  = mask;
+        g_saver_last_input = now;
+        return false;
+    }
+    uint32_t minutes = g_saver_minutes[g_saver_idx];
+    if (minutes == 0) return false;
+    if (now - g_saver_last_input < (uint64_t)minutes * 60u * 1000000u)
+        return false;
+
+    static const lobby_saver_hooks_t hooks = {
+        .service   = saver_service,
+        .buttons   = buttons_mask,
+        .usb_state = saver_usb_state,
+    };
+    uint8_t bright = thumbyone_backlight_get();
+    thumbyone_backlight_set(0);              /* clamps to the floor */
+    usb_row_apply_led(g_usb_row_state);      /* LED duty follows it */
+    lobby_saver_run(g_fb, &hooks);
+    thumbyone_backlight_set(bright);
+    usb_row_apply_led(g_usb_row_state);
+    saver_note_input();
+    return true;
+}
+
+/* =======================================================================
  * Lobby MENU overlay
  *
  * MENU used to just reboot the lobby, which was pointless — you're
@@ -917,6 +1025,7 @@ typedef enum {
     LMI_TIME,       /* shows current RTC value; A opens set-time submenu */
     LMI_VOL,        /* adjustable: LEFT/RIGHT to change */
     LMI_BRIGHT,     /* adjustable: LEFT/RIGHT to change, live-applied */
+    LMI_SAVER,      /* adjustable: LEFT/RIGHT cycles off/1/2/5/10 min */
     LMI_DEFRAG,     /* A opens the cluster-level FAT defragmenter */
     LMI_CLOSE,
     LMI_COUNT,
@@ -924,7 +1033,7 @@ typedef enum {
 
 static bool lobby_menu_item_selectable(lobby_menu_item_t it) {
     return it == LMI_TIME || it == LMI_VOL || it == LMI_BRIGHT
-        || it == LMI_DEFRAG || it == LMI_CLOSE;
+        || it == LMI_SAVER || it == LMI_DEFRAG || it == LMI_CLOSE;
 }
 
 /* Scratch backdrop used while the menu is up — captured at open,
@@ -1405,6 +1514,28 @@ static void render_lobby_menu(int cursor) {
         y += row_h;
     }
 
+    /* Screensaver idle timeout. Value text on the right; arrows
+     * show which way LEFT/RIGHT can still move it. */
+    {
+        int cursor_here = (cursor == LMI_SAVER);
+        if (cursor_here) fill_row_hl(y, row_h);
+        uint16_t fg = cursor_here ? L_COL_HIGHLT : L_COL_TEXT;
+        nes_font_draw(g_fb, "SCREENSAVER", 4, y, L_COL_DIM);
+        /* Labels for THUMBYONE_SCREENSAVER_MINUTES, padded so the
+         * value stays right-aligned with room for the arrows. */
+        static const char *const labels[] = {
+            "OFF", "1 MIN", "2 MIN", "5 MIN", "10 MIN" };
+        int vx = 128 - 12 - nes_font_width(labels[g_saver_idx]);
+        nes_font_draw(g_fb, labels[g_saver_idx], vx, y, fg);
+        if (cursor_here) {
+            if (g_saver_idx > 0)
+                nes_font_draw(g_fb, "<", vx - 8, y, fg);
+            if (g_saver_idx < THUMBYONE_SCREENSAVER_MAX)
+                nes_font_draw(g_fb, ">", 128 - 8, y, fg);
+        }
+        y += row_h;
+    }
+
     /* divider */
     for (int xx = 8; xx < 120; ++xx) g_fb[y * 128 + xx] = L_COL_DIM;
     y += 4;
@@ -1462,6 +1593,7 @@ static bool lobby_menu_open(void) {
     g_menu_brightness = thumbyone_settings_load_brightness();
     int initial_vol   = g_menu_volume;
     int initial_bri   = g_menu_brightness;
+    int initial_saver = g_saver_idx;
     /* Apply the loaded brightness now — should already match what the
      * LCD driver set at boot, but be defensive in case anything else
      * has touched the PWM level since. */
@@ -1487,6 +1619,11 @@ static bool lobby_menu_open(void) {
 
     while (1) {
         lobby_usb_task();   /* keep MSC responsive even with menu up */
+
+        if (saver_check()) {
+            render_lobby_menu(cursor);
+            continue;
+        }
 
         bool up = btn_up_pressed();
         bool down = btn_down_pressed();
@@ -1552,6 +1689,15 @@ static bool lobby_menu_open(void) {
                 }
             }
         }
+        if (cursor == LMI_SAVER) {
+            if (left && !prev_left && g_saver_idx > 0) {
+                g_saver_idx--; dirty = true;
+            }
+            if (right && !prev_right &&
+                g_saver_idx < THUMBYONE_SCREENSAVER_MAX) {
+                g_saver_idx++; dirty = true;
+            }
+        }
         /* Brightness live-apply (no FAT write per click — that would
          * starve the audio path with f_write latency and also make
          * the slider feel laggy). FAT write happens once at close.
@@ -1613,6 +1759,8 @@ static bool lobby_menu_open(void) {
                 thumbyone_settings_save_volume((uint8_t)g_menu_volume);
             if (g_menu_brightness != initial_bri)
                 thumbyone_settings_save_brightness((uint8_t)g_menu_brightness);
+            if (g_saver_idx != initial_saver)
+                thumbyone_settings_save_screensaver((uint8_t)g_saver_idx);
             return false;
         }
 
@@ -1745,6 +1893,7 @@ int main(void) {
      * FAT is mounted. The LCD driver came up at full brightness
      * during init; this is what takes it to the user-set level. */
     thumbyone_backlight_set(thumbyone_settings_load_brightness());
+    g_saver_idx = thumbyone_settings_load_screensaver();
 
     /* The cluster-level defragmenter needs access to the lobby's
      * FATFS so it can walk fatbase/database/csize/etc. Hand it the
@@ -1806,13 +1955,7 @@ int main(void) {
             lobby_clock_tick();                                          \
             next_clock_check = make_timeout_time_ms(1000);               \
         }                                                                \
-        if (lobby_usb_cache_dirty()) {                                   \
-            uint64_t last = lobby_usb_last_op_us();                      \
-            uint64_t now_us = (uint64_t)time_us_64();                    \
-            if (last == 0 || (now_us - last) > 300000) {                 \
-                lobby_usb_drain();                                       \
-            }                                                            \
-        }                                                                \
+        usb_drain_if_quiet();                                            \
     } while (0)
 
     /* Edge-detection state for the D-pad. We only act on a
@@ -1822,8 +1965,15 @@ int main(void) {
     bool prev_left = false, prev_right = false;
     bool prev_lb = false, prev_rb = false;
 
+    saver_note_input();   /* idle timer starts when the home appears */
+
     while (1) {
         USB_PUMP();
+
+        if (saver_check()) {
+            render_home();   /* also redraws the clock and USB row */
+            continue;
+        }
 
         int prev_cursor = g_grid_cursor;
         int prev_page   = g_grid_page;

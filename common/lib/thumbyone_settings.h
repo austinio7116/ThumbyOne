@@ -56,6 +56,14 @@ extern "C" {
  * /.legacy_fps. */
 #define THUMBYONE_LEGACY_FPS_DEFAULT 0
 
+/* Lobby screensaver idle timeout, as an index into
+ * THUMBYONE_SCREENSAVER_MINUTES: 0 = off, then 1 / 2 / 5 / 10 min.
+ * Stored in the flash settings mirror (byte 6), like volume and
+ * brightness. Default: 2 minutes. */
+#define THUMBYONE_SCREENSAVER_MAX      4
+#define THUMBYONE_SCREENSAVER_DEFAULT  2
+#define THUMBYONE_SCREENSAVER_MINUTES  { 0, 1, 2, 5, 10 }
+
 /* Read /.volume from the mounted shared FAT. Returns the byte,
  * clamped to [MIN, MAX]. If the file is missing / empty / unreadable,
  * returns THUMBYONE_VOLUME_DEFAULT. Caller must have already
@@ -70,6 +78,11 @@ uint8_t thumbyone_settings_load_brightness(void);
  * the shared FAT mounted writable. */
 bool thumbyone_settings_save_volume(uint8_t volume);
 bool thumbyone_settings_save_brightness(uint8_t brightness);
+
+/* Lobby screensaver timeout index (see THUMBYONE_SCREENSAVER_*).
+ * Out-of-range / unset reads return the default. */
+uint8_t thumbyone_settings_load_screensaver(void);
+bool    thumbyone_settings_save_screensaver(uint8_t idx);
 
 /* Legacy-thumby render settings live on the shared FAT (rather than
  * the flash-sector mirror used for volume/brightness) because the
