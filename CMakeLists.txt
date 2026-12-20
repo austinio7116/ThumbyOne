@@ -216,6 +216,7 @@ add_executable(lobby
     lobby/lobby_usb.c
     lobby/lobby_icons.c
     lobby/lobby_defrag.c
+    lobby/lobby_saver.c
     ${LOBBY_ICONS_GEN}
     ${THUMBYONE_PICKER_UI_SRC}
     ${THUMBYONE_COMMON_SRC}
@@ -228,6 +229,9 @@ add_executable(lobby
     ${THUMBYONE_COMMON_SETTINGS_SRC}
     ${THUMBYONE_COMMON_RTC_SRC}
 )
+# The screensaver isn't speed-critical; build it for size to save
+# lobby flash (the lobby partition is 128 KB).
+set_source_files_properties(lobby/lobby_saver.c PROPERTIES COMPILE_OPTIONS -Os)
 target_include_directories(lobby PRIVATE
     lobby
     ${THUMBYONE_PICKER_INCLUDE}
