@@ -173,7 +173,6 @@ bool thumbyone_settings_save_screensaver(uint8_t idx) {
     return write_field(6, idx);
 }
 
-
 /* --- Legacy-thumby render settings on shared FAT ------------------ *
  * These live in tiny ASCII files (one byte: '0'..'4' or '0'/'1')
  * because the MPY slot is the sole consumer and reads via plain
