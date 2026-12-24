@@ -20,6 +20,8 @@
  *   byte 4    : volume     (0..20)
  *   byte 5    : brightness (0..255)
  *   rest      : 0xFF (erased flash)
+ *   byte 7..16: lobby tile order, one byte per grid position (see
+ *               header; 0xFF = default tile for that position)
  *
  * Readers tolerate an erased / corrupt sector (on first boot of a
  * fresh flash, or after LB+RB wipe) by returning the default values.
@@ -41,7 +43,7 @@
 #define TSM_MAGIC_2  'M'
 #define TSM_MAGIC_3  '1'
 
-static const volatile uint8_t *sector_xip(void) {
+static const volatile uint8_t *__attribute__((noinline)) sector_xip(void) {
     /* Pick slot-relative vs absolute virtual address based on the
      * live ATRANS layout. SCUMM reconfigures ATRANS[1..3] into a
      * continuous slot-relative window so its raw-pointer game-data
@@ -113,15 +115,24 @@ static inline void restore_atrans_and_xip(const uint32_t in[4]) {
     thumbyone_xip_fast_setup();
 }
 
-static bool write_pair(uint8_t volume, uint8_t brightness) {
+/* Rewrite page 0 with one field changed. Starts from the current
+ * page (when the sector holds valid settings) so bytes owned by
+ * other fields — including ones a newer firmware added — survive. */
+static bool write_field(uint32_t idx, uint8_t value) {
     uint8_t page[FLASH_PAGE_SIZE];
-    memset(page, 0xFF, sizeof(page));
+    const volatile uint8_t *cur = sector_xip();
+    if (sector_valid(cur)) {
+        for (uint32_t i = 0; i < FLASH_PAGE_SIZE; ++i) page[i] = cur[i];
+    } else {
+        memset(page, 0xFF, sizeof(page));
+        page[4] = THUMBYONE_VOLUME_DEFAULT;
+        page[5] = THUMBYONE_BRIGHTNESS_DEFAULT;
+    }
     page[0] = TSM_MAGIC_0;
     page[1] = TSM_MAGIC_1;
     page[2] = TSM_MAGIC_2;
     page[3] = TSM_MAGIC_3;
-    page[4] = volume;
-    page[5] = brightness;
+    page[idx] = value;
 
     const uint32_t off = THUMBYONE_SETTINGS_MIRROR_OFFSET;
     uint32_t ints = save_and_disable_interrupts();
@@ -133,17 +144,17 @@ static bool write_pair(uint8_t volume, uint8_t brightness) {
     restore_interrupts(ints);
 
     const volatile uint8_t *p = sector_xip();
-    return sector_valid(p) && p[4] == volume && p[5] == brightness;
+    return sector_valid(p) && p[idx] == value;
 }
 
 bool thumbyone_settings_save_volume(uint8_t volume) {
     if (volume > THUMBYONE_VOLUME_MAX) volume = THUMBYONE_VOLUME_MAX;
-    return write_pair(volume, thumbyone_settings_load_brightness());
+    return write_field(4, volume);
 }
 
 bool thumbyone_settings_save_brightness(uint8_t brightness) {
     if (brightness > THUMBYONE_BRIGHTNESS_MAX) brightness = THUMBYONE_BRIGHTNESS_MAX;
-    return write_pair(thumbyone_settings_load_volume(), brightness);
+    return write_field(5, brightness);
 }
 
 
@@ -226,3 +237,14 @@ bool thumbyone_settings_save_legacy_fps(uint8_t enabled) {
     (void)enabled; return false;
 }
 #endif
+
+
+/* --- Lobby tile order (flash settings mirror, bytes 7..16) -------- */
+uint8_t thumbyone_settings_load_tile(uint32_t pos) {
+    const volatile uint8_t *p = sector_xip();
+    return sector_valid(p) ? p[7 + pos] : 0xFF;
+}
+
+bool thumbyone_settings_save_tile(uint32_t pos, uint8_t tile) {
+    return write_field(7 + pos, tile);
+}

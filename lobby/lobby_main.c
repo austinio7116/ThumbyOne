@@ -533,17 +533,40 @@ static const bool g_grid_slot_present[LOBBY_TOTAL_SLOTS] = {
  * the static per-slot arrays.  g_grid_cursor + g_grid_page index
  * into this compact list (page * LOBBY_TILES_PER_PAGE + cursor =
  * visible-slot index).  Built once at boot from
- * g_grid_slot_present[]; immutable thereafter. */
-static int g_visible[LOBBY_TOTAL_SLOTS];
+ * g_grid_slot_present[] and the user's saved tile order; after that
+ * only moving a tile (B on the home grid) changes it.
+ *
+ * The saved order stores these g_grid_slot_order[] indices, so they
+ * are persistent: append new slots at the end, don't renumber. */
+static uint8_t g_visible[LOBBY_TOTAL_SLOTS];
+_Static_assert(LOBBY_TOTAL_SLOTS == THUMBYONE_TILE_POSITIONS,
+               "saved tile order must cover every slot");
 static int g_visible_count = 0;
 static int g_visible_pages = 1;
 
-static void rebuild_visible_list(void) {
+static void __attribute__((noinline)) swap_tiles(int a, int b) {
+    uint8_t t = g_visible[a];
+    g_visible[a] = g_visible[b];
+    g_visible[b] = t;
+}
+
+/* cold: runs once at boot, so build it (and the main() path that calls
+ * it) for size rather than speed — lobby flash is tight. */
+static void __attribute__((cold)) rebuild_visible_list(void) {
     g_visible_count = 0;
     for (int i = 0; i < LOBBY_TOTAL_SLOTS; ++i) {
         if (g_grid_slot_present[i]) {
-            g_visible[g_visible_count++] = i;
+            g_visible[g_visible_count++] = (uint8_t)i;
         }
+    }
+    /* Apply the saved tile order as swaps on the default one. Unset,
+     * absent and repeated entries find no match and change nothing,
+     * so whatever is in flash every enabled slot stays listed exactly
+     * once. */
+    for (int i = 0; i < g_visible_count; ++i) {
+        uint8_t tile = thumbyone_settings_load_tile(i);
+        for (int j = i; j < g_visible_count; ++j)
+            if (g_visible[j] == tile) swap_tiles(i, j);
     }
     g_visible_pages = (g_visible_count + LOBBY_TILES_PER_PAGE - 1)
                     / LOBBY_TILES_PER_PAGE;
@@ -578,6 +601,11 @@ static int visible_to_orig(int page, int cursor) {
  * pages it linearly addresses the rendered tiles. */
 static int g_grid_cursor = 0;
 static int g_grid_page   = 0;
+
+/* Tile being moved: the visible index it was picked up from, or -1.
+ * While carried it trades places with the tile under the cursor, so
+ * every other tile stays where it was. */
+static int g_carry = -1;
 
 /* Combined slot index → ORIGINAL g_grid_slot_order[] position
  * (used for icon, label, slot-enum lookups).  Returns -1 if the
@@ -659,9 +687,10 @@ static const char *const g_grid_labels[LOBBY_TOTAL_SLOTS] = {
  * (x+GRID_TILE_SIZE, y+GRID_TILE_SIZE). Gives the selected tile a
  * visible accent beyond just 'brighter than the others' — hits
  * the eye even from an angle where dim/bright contrast alone is
- * harder to read. */
+ * harder to read. While the tile is being moved the arms grow to the
+ * full side, closing the brackets into a box. */
 static void draw_selection_corners(int x, int y) {
-    const int L = 5;   /* corner arm length */
+    const int L = g_carry >= 0 ? GRID_TILE_SIZE : 5;   /* corner arm length */
     const int P = 1;   /* 1 px offset outside the tile */
     int right  = x + GRID_TILE_SIZE - 1;
     int bottom = y + GRID_TILE_SIZE - 1;
@@ -798,7 +827,8 @@ static void render_home(void) {
     {
         int sidx = grid_slot_idx();
         if (sidx >= 0) {
-            const char *label = g_grid_labels[sidx];
+            const char *label = g_carry >= 0 ? "B: PLACE TILE"
+                                             : g_grid_labels[sidx];
             int lw = nes_font_width(label);
             nes_font_draw(g_fb, label, (128 - lw) / 2, 121, COL_BAR_FG);
         }
@@ -849,11 +879,6 @@ static void render_home(void) {
 
     nes_lcd_present(g_fb);
     nes_lcd_wait_idle();
-}
-
-static void redraw_home_if_cursor_moved(int prev_cursor) {
-    if (prev_cursor == g_grid_cursor) return;
-    render_home();
 }
 
 /* Compute which state the USB row should be in right now. */
@@ -1759,9 +1784,9 @@ int main(void) {
     lobby_usb_init();
 
     /* Build the compact visible-slot list ONCE at boot from the
-     * compile-time WITH_<X> flags.  Everything downstream reads
-     * g_visible[] / g_visible_count / g_visible_pages — there's no
-     * runtime state involved, so no need to rebuild. */
+     * compile-time WITH_<X> flags and the saved tile order.
+     * Everything downstream reads g_visible[] / g_visible_count /
+     * g_visible_pages; moving a tile edits g_visible[] in place. */
     rebuild_visible_list();
     g_grid_cursor = 0;
     g_grid_page   = 0;
@@ -1818,6 +1843,7 @@ int main(void) {
     /* Edge-detection state for the D-pad. We only act on a
      * transition from not-pressed → pressed so holding a direction
      * doesn't sweep the cursor uncontrollably across tiles. */
+    bool prev_b = true;   /* B still held from "FS BAD" isn't a press */
     bool prev_up = false, prev_down = false;
     bool prev_left = false, prev_right = false;
     bool prev_lb = false, prev_rb = false;
@@ -1914,18 +1940,43 @@ int main(void) {
         prev_lb    = now_lb;
         prev_rb    = now_rb;
 
-        if (prev_page != g_grid_page) {
-            render_home();
-        } else {
-            redraw_home_if_cursor_moved(prev_cursor);
+        int  prev_vis = prev_page * LOBBY_TILES_PER_PAGE + prev_cursor;
+        int  vis      = g_grid_page * LOBBY_TILES_PER_PAGE + g_grid_cursor;
+        bool redraw   = vis != prev_vis;
+
+        /* Carried tile follows the cursor: put the last tile it traded
+         * with back, then trade with the one it's on now. */
+        if (redraw && g_carry >= 0) {
+            swap_tiles(prev_vis, g_carry);
+            swap_tiles(vis, g_carry);
         }
+
+        /* B picks the tile up; B again places it. If it actually went
+         * anywhere, save every position that differs from what's in
+         * flash: normally just the two that traded places, all of them
+         * the first time. A and MENU wait until it's placed. */
+        bool now_b = btn_b_pressed();
+        if (now_b && !prev_b && pending_slot < 0) {
+            if (g_carry < 0) {
+                g_carry = vis;
+            } else {
+                for (int i = 0; g_carry != vis && i < g_visible_count; ++i)
+                    if (thumbyone_settings_load_tile(i) != g_visible[i])
+                        thumbyone_settings_save_tile(i, g_visible[i]);
+                g_carry = -1;
+            }
+            redraw = true;
+        }
+        prev_b = now_b;
+
+        if (redraw) render_home();
 
         /* Debounce: record intent on press, but defer the actual
          * handoff until the button is released AND no MSC activity
          * has happened in the last 500 ms. A launches the cursor
          * tile; MENU opens the info overlay (battery / disk /
          * USB / fw + reboot + close). */
-        if (pending_slot < 0) {
+        if (pending_slot < 0 && g_carry < 0) {
             int sidx = grid_slot_idx();
             if (btn_a_pressed() && sidx >= 0) {
                 pending_slot = (int)g_grid_slot_order[sidx];
