@@ -80,6 +80,14 @@ bool    thumbyone_settings_save_legacy_scale(uint8_t idx);
 uint8_t thumbyone_settings_load_legacy_fps(void);
 bool    thumbyone_settings_save_legacy_fps(uint8_t enabled);
 
+/* Lobby tile order: which tile (an index into the lobby's
+ * g_grid_slot_order[]) sits at grid position `pos`. Stored in the
+ * flash settings mirror (bytes 7..16); 0xFF = not moved, i.e. the
+ * default tile for that position. The value isn't validated here. */
+#define THUMBYONE_TILE_POSITIONS 10
+uint8_t thumbyone_settings_load_tile(uint32_t pos);
+bool    thumbyone_settings_save_tile(uint32_t pos, uint8_t tile);
+
 #ifdef __cplusplus
 }
 #endif
